@@ -1,0 +1,7 @@
+# Addresses that must never appear on the map. Private, loopback and link-local ranges are always excluded by the code.
+cidrs:
+  - 100.64.0.0/10   # carrier-grade NAT and overlay VPNs
+wireguard_cidrs: []
+own_public_ips: []   # or OWN_PUBLIC_IPS in .env
+vpn_exit_ips: []     # or VPN_EXIT_IPS in .env
+manual_allowlist: []

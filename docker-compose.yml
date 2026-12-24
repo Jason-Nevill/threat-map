@@ -1,0 +1,40 @@
+services:
+  api:
+    build: ./api
+    restart: unless-stopped
+    env_file: [{path: .env, required: false}]
+    environment:
+      THREAT_MAP_DB: /data/threat_map.db
+      RULES_PATH: /config/rules.yaml
+      EXCLUSIONS_PATH: /config/exclusions.yaml
+    volumes:
+      - data:/data
+      - ./geoip:/geoip:ro
+      - ./rules.yaml:/config/rules.yaml:ro
+      - ./exclusions.yaml:/config/exclusions.yaml:ro
+    mem_limit: 256m
+
+  web:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on: [api]
+    ports: ["127.0.0.1:${WEB_PORT:-8088}:80"]
+    volumes:
+      - ./web:/usr/share/nginx/html:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    mem_limit: 64m
+
+  shipper:   # starts only with: docker compose --profile logs up -d
+    profiles: [logs]
+    image: python:3.12-alpine
+    restart: unless-stopped
+    depends_on: [api]
+    env_file: [{path: .env, required: false}]
+    command: ["sh", "-c", "exec python3 /ship.py $${SHIP:-vps:auth:/logs/auth.log}"]
+    volumes:
+      - ./ship.py:/ship.py:ro
+      - ${LOG_DIR:-/var/log}:/logs:ro
+    mem_limit: 64m
+
+volumes:
+  data:

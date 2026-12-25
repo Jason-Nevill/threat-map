@@ -5,6 +5,7 @@
 
 Each argument is EDGE:STREAM:FILE. EDGE is house or vps. Lines the API does not recognize are ignored there.
 """
+import http.client
 import json
 import os
 import sys
@@ -13,6 +14,8 @@ import urllib.request
 
 API = os.environ.get("THREAT_MAP_API", "http://api:8000").rstrip("/")
 BATCH = 1000
+MAX_WAITING = 50 * BATCH  # past this, stop reading: the log file keeps the rest until the API is back
+CHUNK = 4_000_000  # characters read from a file at a time, so a big backlog does not fill the memory
 
 
 class Tail:
@@ -31,7 +34,9 @@ class Tail:
         except FileNotFoundError:
             st = None
         if self.file:
-            out += self._read()  # finish the old file before following a new one
+            text = self.file.read(CHUNK)
+            if text:  # finish the old file before following a new one
+                return self._split(text)
         if st and (st.st_ino != self.inode or (self.file and st.st_size < self.file.tell())):
             first = self.inode is None
             if self.file:
@@ -39,12 +44,11 @@ class Tail:
             self.file, self.inode, self.partial = open(self.path, encoding="utf-8", errors="replace"), st.st_ino, ""
             if first and not self.from_start:
                 self.file.seek(0, os.SEEK_END)
-            out += self._read()
+            out += self._split(self.file.read(CHUNK))
         return out
 
-    def _read(self):
-        text = self.partial + self.file.read()
-        *done, self.partial = text.split("\n")
+    def _split(self, text):
+        *done, self.partial = (self.partial + text).split("\n")
         return [x for x in done if x.strip()]
 
 
@@ -63,13 +67,13 @@ def main():
     waiting = {t: [] for t in tails}
     while True:
         for t in tails:
-            waiting[t] += t.lines()
+            if len(waiting[t]) < MAX_WAITING:
+                waiting[t] += t.lines()
             while waiting[t]:
                 try:
                     print(t.path, send(t, waiting[t][:BATCH]), flush=True)
-                except OSError as exc:  # API down: keep the lines and try again
+                except (OSError, ValueError, http.client.HTTPException) as exc:  # API down or a broken answer: keep the lines and try again
                     print(t.path, exc, file=sys.stderr, flush=True)
-                    waiting[t] = waiting[t][-50 * BATCH:]
                     break
                 del waiting[t][:BATCH]
         time.sleep(5)
